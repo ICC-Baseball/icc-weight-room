@@ -349,7 +349,7 @@ const ath = k => { const a = S.athletes[k] || {}, m = S.maxDocs[k] || {}; return
 const GROUP_NAME = {hitters: "Hitters", pitchers: "Pitchers"};
 const posGroup = pos => /^(r|l)?hp$|^p$/i.test(String(pos || "").split("/")[0].trim()) ? "pitchers" : "hitters";
 const groupOf = k => { const g = (S.maxDocs[k] || {}).liftGroup; if (GROUP_NAME[g]) return g; const p = player(k); return posGroup(p && p.pos); };
-const sheetGroup = sn => { const t = String(sn).toLowerCase(); if (/pitch|\barms?\b|mound|\bp\b|bullpen/.test(t)) return "pitchers"; if (/hitter|position|batter|fielder|\bpos\b|offense|\bhit/.test(t)) return "hitters"; return null; };
+const sheetGroup = sn => { const t = String(sn).toLowerCase(); if (/pitch|\barms?\b|mound|\bp\b|\bp'?s\b|\bpo\b|bullpen/.test(t)) return "pitchers"; if (/hitter|position|batter|fielder|\bpos\b|\bpp\b|\bh'?s\b|offense|\bhit/.test(t)) return "hitters"; return null; };
 const maxOf = (k, lift) => { const v = Number(ath(k).maxes?.[lift]); return v > 0 ? v : null; };
 const total = k => { const m = LIFTS.map(([l]) => maxOf(k, l)); return m.every(v => v) ? m.reduce((a, b) => a + b, 0) : null; };
 const bw = k => { const w = (ath(k).weighIns || []).slice().sort((a, b) => a.d < b.d ? 1 : -1)[0]; return w ? Number(w.w) : null; };
@@ -818,7 +818,11 @@ function combineGrids(grids) {
 function parseWorkbook(wb, title) {
   const sheetRows = wb.SheetNames.map(sn => [sn, XLSX.utils.sheet_to_json(wb.Sheets[sn], {header: 1, defval: "", raw: true, blankrows: true})]);
   const gi = {};
-  const grids = sheetRows.map(([sn, rows], i) => { const key = matchPlayer(sn), grp = key ? null : sheetGroup(sn); const idx = grp ? (gi[grp] = (gi[grp] ?? -1) + 1) : i; return {sn, key, grp, days: parseWeekGrid(rows, grp ? "" : sn, idx)}; }).filter(g => g.days);
+  /* tab groups: when one tab is marked Hitters (or Pitchers) and another lift tab isn't marked at all, that tab is the other group */
+  const meta = sheetRows.map(([sn]) => { const key = matchPlayer(sn); return {key, grp: key ? null : sheetGroup(sn)}; });
+  const marked = [...new Set(meta.map(m => m.grp).filter(Boolean))];
+  if (marked.length === 1) { const other = marked[0] === "pitchers" ? "hitters" : "pitchers"; meta.forEach(m => { if (!m.key && !m.grp) m.grp = other; }); }
+  const grids = sheetRows.map(([sn, rows], i) => { const key = meta[i].key, grp = meta[i].grp; const idx = grp ? (gi[grp] = (gi[grp] ?? -1) + 1) : i; return {sn, key, grp, days: parseWeekGrid(rows, grp ? "" : sn, idx)}; }).filter(g => g.days);
   if (grids.length) {
     const gg = grids.filter(g => g.grp), rest = grids.filter(g => !g.grp);
     const r = rest.length ? combineGrids(rest) : {days: [], players: 0, unmatched: []};
@@ -1309,7 +1313,8 @@ function vUpload() {
       <div class="panel"><div class="row"><label class="sub" for="upStart">Start week of</label><input class="inp" type="date" id="upStart" value="${u.start}">${u.days.every(d => d.week != null) ? "" : `<label class="row sub"><input type="checkbox" id="upSkip" ${u.skip ? "checked" : ""}> Skip weekends</label>`}</div>
       ${(() => { const srcs = [...new Set(u.days.filter(d => d.week != null).map(d => d.src))]; return srcs.length ? `<div style="margin-top:12px">${srcs.map(src => `<div class="row" style="margin-top:6px;justify-content:space-between"><b style="flex:1 1 200px">${esc(src)}</b><select class="inp" data-updow="${esc(src)}" aria-label="Day of the week for ${esc(src)}">${DOW.map(([n, l]) => `<option value="${n}" ${u.dow[src] === n ? "selected" : ""}>Every ${l}</option>`).join("")}</select></div>`).join("")}<p class="sub" style="margin:8px 0 0">Week 1 lands in the week you picked, Week 2 the week after, and so on. The app remembers each file's day.</p></div>` : ""; })()}</div>
       ${u.days.map((d, di) => `<div class="pday"><div class="row"><input class="inp" data-uptitle="${di}" value="${esc(d.title || d.label)}" aria-label="Workout title" style="flex:1 1 220px;font-weight:600"><input class="inp" type="date" data-update="${di}" value="${u.dates[di]}" aria-label="Date"><label class="row sub"><input type="checkbox" data-upon="${di}" ${u.on[di] ? "checked" : ""}> Post</label></div>
-        <ul>${d.items.map((it, ii) => `<li>${it.block ? `<span class="blk">${esc(it.block)}</span>` : ""}<b>${esc(it.name)}</b>${it.grp && GROUP_NAME[it.grp] ? `<span class="gtag">${GROUP_NAME[it.grp]}</span>` : ""} <span class="sub">${it.kind === "warmup" ? esc(String(it.notes || "").split("\n").filter(Boolean).length + " movements") : (esc(schemeText(it.sets)) || "no sets")}${it.sets.some(s => s.note) ? " · " + esc(it.sets.filter(s => s.note).map(s => s.note).join(", ")) : ""}${it.pl && Object.keys(it.pl).length ? ` · <b>weights for ${Object.keys(it.pl).length} players</b>` : ""}${it.alt && Object.keys(it.alt).length ? ` · ${Object.values(it.alt).filter(a => !a.hidden).map(a => esc(a.name)).filter((v, i, arr) => arr.indexOf(v) === i).map(n => "some do " + n).join(", ")}` : ""}</span>${it.sets.some(s => s.pct != null) ? ` <select class="inp" data-upbasis="${di}:${ii}" style="padding:3px 6px;font-size:13px" aria-label="Max used for percentages"><option value="">% of …?</option>${BASES.map(([l, n]) => `<option value="${l}" ${basisOf(it) === l ? "selected" : ""}>% of ${n}</option>`).join("")}</select>${it.basis ? "" : ' <span class="warn">pick a max</span>'}` : ""}</li>`).join("")}</ul></div>`).join("")}
+        ${(() => { const open = d.items.filter(it => !it.grp).length; if (!open) return ""; const mixed = open < d.items.length; return `<div class="row" style="margin-top:8px"><label class="sub" for="upgrp${di}">${mixed ? `<span class="warn">${open} exercise${open === 1 ? " has" : "s have"} no group.</span> Send ${open === 1 ? "it" : "them"} to` : "Who does this lift"}</label><select class="inp" id="upgrp${di}" data-upgrp="${di}" style="padding:5px 8px">${[["", "Everyone"], ["hitters", "Hitters only"], ["pitchers", "Pitchers only"]].map(([v, l]) => `<option value="${v}" ${(d.fill || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`; })()}
+        <ul>${d.items.map((it, ii) => { const g = it.grp || d.fill; return `<li>${it.block ? `<span class="blk">${esc(it.block)}</span>` : ""}<b>${esc(it.name)}</b>${g && GROUP_NAME[g] ? `<span class="gtag">${GROUP_NAME[g]}</span>` : ""} <span class="sub">${it.kind === "warmup" ? esc(String(it.notes || "").split("\n").filter(Boolean).length + " movements") : (esc(schemeText(it.sets)) || "no sets")}${it.sets.some(s => s.note) ? " · " + esc(it.sets.filter(s => s.note).map(s => s.note).join(", ")) : ""}${it.pl && Object.keys(it.pl).length ? ` · <b>weights for ${Object.keys(it.pl).length} players</b>` : ""}${it.alt && Object.keys(it.alt).length ? ` · ${Object.values(it.alt).filter(a => !a.hidden).map(a => esc(a.name)).filter((v, i, arr) => arr.indexOf(v) === i).map(n => "some do " + n).join(", ")}` : ""}</span>${it.sets.some(s => s.pct != null) ? ` <select class="inp" data-upbasis="${di}:${ii}" style="padding:3px 6px;font-size:13px" aria-label="Max used for percentages"><option value="">% of …?</option>${BASES.map(([l, n]) => `<option value="${l}" ${basisOf(it) === l ? "selected" : ""}>% of ${n}</option>`).join("")}</select>${it.basis ? "" : ' <span class="warn">pick a max</span>'}` : ""}</li>`; }).join("")}</ul></div>`).join("")}
       <p class="sub" style="margin-top:14px">To add another file to this batch, choose it above. It joins the list instead of replacing it.</p>
       <div class="row" style="margin-top:8px"><button class="btn" id="upPost">Post ${u.on.filter(Boolean).length} to calendar</button><span class="sub">Also saved as a program you can reuse.</span></div></div>`;
   }
@@ -1436,6 +1441,10 @@ async function handleFiles(files) {
       const nm = cleanName(f.name); names.push(nm);
       const r = parseWorkbook(wb, nm);
       r.days.forEach(d => d.src = nm);
+      /* a file named for one group ("Up 2 Ps", "Hitters Upper") goes to that group */
+      const fg = sheetGroup(nm);
+      r.days.forEach(d => { d.fill = d.items.some(it => !it.grp) ? (fg || "") : ""; });
+      if (fg) groups.add(fg);
       all.push(...r.days); players = Math.max(players, r.players || 0); (r.unmatched || []).forEach(x => unmatched.add(x)); (r.groups || []).forEach(x => groups.add(x));
     } catch (e) { console.error(e); toast(`Couldn't read ${f.name}. Save it as .xlsx and try again.`); }
   }
@@ -1465,6 +1474,8 @@ function postUpload(force) {
   const u = S.upload; if (!u) return;
   const missing = u.days.some((d, i) => u.on[i] && d.items.some(it => it.sets.some(s => s.pct != null) && !it.basis));
   if (missing && !force) { askConfirm("Some percentage exercises don't have a max picked, so players won't see target weights for them. Post anyway?", "Post anyway", () => postUpload(true)); return; }
+  /* lock in the group picked for exercises the file didn't mark */
+  u.days.forEach(d => { if (d.fill) d.items.forEach(it => { if (!it.grp) it.grp = d.fill; }); delete d.fill; });
   const byDate = {};
   const pid = uid();
   u.days.forEach((d, i) => { if (!u.on[i]) return; (byDate[u.dates[i]] = byDate[u.dates[i]] || []).push({id: uid(), kind: "lift", title: d.title || d.label, notes: "", prog: pid, items: d.items.map(it => ({...it, id: uid()}))}); });
@@ -1580,6 +1591,7 @@ document.addEventListener("change", e => {
       recomputeDates(u); needRender = false; render(); return;
     }
     if (d.update) { u.dates[+d.update] = el.value; return; }
+    if (d.upgrp != null) { u.days[+d.upgrp].fill = el.value; needRender = false; render(); return; }
     if (d.upon) { u.on[+d.upon] = el.checked; needRender = false; render(); return; }
     if (d.uptitle) { u.days[+d.uptitle].title = el.value.trim() || u.days[+d.uptitle].title; return; }
     if (d.upbasis) { const [di, ii] = d.upbasis.split(":").map(Number); u.days[di].items[ii].basis = el.value; needRender = false; render(); return; }
